@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>โหวตคอนเสิร์ต</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, 'Noto Sans Thai', sans-serif; background: #14112b; color: #fff; text-align: center; }
+  main { max-width: 460px; margin: 0 auto; padding: 28px 18px; }
+  h1 { font-size: 1.6rem; margin: 0 0 6px; }
+  p { color: #bcb8dd; }
+  button { display: block; width: 100%; margin: 12px 0; padding: 18px; font: inherit; font-size: 1.15rem; border-radius: 14px; border: 2px solid #3b356b; background: #221d47; color: #fff; }
+  button.sel { border-color: #ffc83d; background: #3a2f5c; }
+  #send { background: #ffc83d; border-color: #ffc83d; color: #14112b; font-weight: 700; }
+  #send:disabled { opacity: .35; }
+  .row { text-align: left; margin: 16px 0; }
+  .row span { float: right; }
+  .bar { clear: both; height: 14px; background: #221d47; border-radius: 7px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: #ffc83d; }
+  #qr { display: inline-block; background: #fff; padding: 20px; border-radius: 16px; min-height: 40px; }
+  @media print { body { background: #fff; color: #000; } p { color: #000; } #print { display: none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">กำลังโหลด...</h1>
+  <p id="msg"></p>
+  <div id="box"></div>
+</main>
+<script>
+var API = 'https://script.google.com/macros/s/AKfycbw5Sxa73kjJfcDPaE7ixHNyvS0WgIVFo5R5nHcsFIoWTaZuSsbmts9eQsREVMdqg7FJ/exec';
+var hash = location.hash.slice(1).split('=');
+var PAGE = hash[0] === 'results' || hash[0] === 'qr' ? hash[0] : 'vote';
+var KEY = hash[1] || '';
+var URL_APP = location.origin + location.pathname;
+
+function call(name, args, done, fail) {
+  // credentials: 'omit' = ไม่แนบบัญชี Google ของคนสแกน
+  fetch(API, { method: 'POST', credentials: 'omit', body: JSON.stringify({ fn: name, args: args }) })
+    .then(function (r) { return r.json(); })
+    .then(done, fail);
+}
+
+function $(id) { return document.getElementById(id); }
+function el(tag, text, cls) {
+  var n = document.createElement(tag);
+  if (text !== undefined) n.textContent = text;
+  if (cls) n.className = cls;
+  return n;
+}
+function screen(title, msg) {
+  if (title !== null) $('title').textContent = title;
+  $('msg').textContent = msg || '';
+  $('box').innerHTML = '';
+}
+
+function deviceId() {
+  var id;
+  try { id = localStorage.getItem('voteDevice'); } catch (e) {}
+  if (!id) {
+    id = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+    try { localStorage.setItem('voteDevice', id); } catch (e) {}
+  }
+  return id;
+}
+
+function thanks() { screen('โหวตแล้ว ขอบคุณครับ 🎉', 'โหวตได้เครื่องละ 1 ครั้ง'); }
+
+function loadVote() {
+  var id = deviceId();
+  call('getState', [id], function (s) {
+    if (s.voted) return thanks();
+    if (!s.open) {
+      screen(s.title, 'ยังไม่เปิดโหวต รอพิธีกรประกาศแล้วกดปุ่มด้านล่าง');
+      var again = el('button', 'ลองอีกครั้ง');
+      again.onclick = loadVote;
+      $('box').appendChild(again);
+      return;
+    }
+    screen(s.title, 'เลือกวงที่ชอบที่สุด 1 วง');
+    var picked = null;
+    var send = el('button', 'ยืนยันโหวต');
+    send.id = 'send';
+    send.disabled = true;
+    s.teams.forEach(function (team) {
+      var b = el('button', team);
+      b.onclick = function () {
+        picked = team;
+        document.querySelectorAll('button.sel').forEach(function (x) { x.classList.remove('sel'); });
+        b.classList.add('sel');
+        send.disabled = false;
+      };
+      $('box').appendChild(b);
+    });
+    send.onclick = function () { submit(id, picked, send, 0); };
+    $('box').appendChild(send);
+  }, function () { retry(loadVote); });
+}
+
+function submit(id, team, send, tries) {
+  send.disabled = true;
+  send.textContent = 'กำลังส่ง...';
+  function failed() {
+    // คนโหวตพร้อมกันเยอะ เซิร์ฟเวอร์อาจไม่ว่าง ลองใหม่อัตโนมัติ
+    if (tries < 4) return setTimeout(function () { submit(id, team, send, tries + 1); }, 1500 + Math.random() * 3000);
+    send.disabled = false;
+    send.textContent = 'ส่งไม่สำเร็จ กดอีกครั้ง';
+  }
+  call('vote', [id, team], function (r) {
+    if (r.ok || r.reason === 'voted') return thanks();
+    loadVote();
+  }, failed);
+}
+
+function retry(fn) {
+  screen(null, 'เชื่อมต่อไม่ได้ กำลังลองใหม่...');
+  setTimeout(fn, 3000 + Math.random() * 3000);
+}
+
+function loadResults() {
+  call('getResults', [KEY], function (r) {
+    if (!r.ok) return screen('รหัสดูผลไม่ถูกต้อง');
+    var total = r.rows.reduce(function (a, x) { return a + x.count; }, 0);
+    screen(r.title, 'โหวตทั้งหมด ' + total + ' คน · ' + (r.open ? 'กำลังเปิดโหวต' : 'ปิดโหวตแล้ว'));
+    var max = r.rows.length ? r.rows[0].count : 0;
+    r.rows.forEach(function (x) {
+      var row = el('div', undefined, 'row');
+      row.appendChild(el('b', x.name));
+      row.appendChild(el('span', x.count + ' คะแนน'));
+      var bar = el('div', undefined, 'bar');
+      var fill = el('i');
+      fill.style.width = (max ? x.count / max * 100 : 0) + '%';
+      bar.appendChild(fill);
+      row.appendChild(bar);
+      $('box').appendChild(row);
+    });
+    setTimeout(loadResults, 5000);
+  }, function () { setTimeout(loadResults, 5000); });
+}
+
+function loadQr() {
+  screen('สแกนเพื่อโหวต', 'เปิดกล้องมือถือแล้วสแกน QR นี้');
+  var holder = el('div');
+  holder.id = 'qr';
+  $('box').appendChild(holder);
+  var print = el('button', 'พิมพ์ QR');
+  print.id = 'print';
+  print.onclick = function () { window.print(); };
+  $('box').appendChild(print);
+  var s = document.createElement('script');
+  s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
+  s.onload = function () { new QRCode(holder, { text: URL_APP, width: 260, height: 260 }); };
+  s.onerror = function () { holder.textContent = 'โหลดตัวสร้าง QR ไม่ได้ ลองรีเฟรช'; };
+  document.body.appendChild(s);
+}
+
+({ vote: loadVote, results: loadResults, qr: loadQr })[PAGE]();
+</script>
+</body>
+</html>
